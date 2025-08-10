@@ -8,7 +8,7 @@ import {
   TargetRepository,
 } from "@open-swe/shared/open-swe/types";
 import { createLogger, LogLevel } from "../../utils/logger.js";
-import { daytonaClient } from "../../utils/sandbox.js";
+import { sandboxClient } from "../../utils/sandbox.js";
 import { cloneRepo, pullLatestChanges } from "../../utils/github/git.js";
 import {
   FAILED_TO_GENERATE_TREE_MESSAGE,
@@ -143,7 +143,8 @@ export async function initializeSandbox(
     emitStepEvent(baseResumeSandboxAction, "pending");
 
     try {
-      const existingSandbox = await daytonaClient().get(sandboxSessionId);
+      // Use the configured sandbox provider for getting existing sandbox
+      const existingSandbox = await sandboxClient().get(sandboxSessionId) as any as Sandbox;
       emitStepEvent(baseResumeSandboxAction, "success");
 
       const pullLatestChangesActionId = uuidv4();
@@ -254,7 +255,13 @@ export async function initializeSandbox(
   emitStepEvent(baseCreateSandboxAction, "pending");
   let sandbox: Sandbox;
   try {
-    sandbox = await daytonaClient().create(DEFAULT_SANDBOX_CREATE_PARAMS);
+    // Check if Docker sandbox is requested
+    logger.info('Creating sandbox...');
+    // Use the configured sandbox provider
+    const createdSandbox = await sandboxClient().create(DEFAULT_SANDBOX_CREATE_PARAMS);
+    logger.info(`Sandbox created with ID: ${createdSandbox.id}`);
+    // Cast to Sandbox type for compatibility with existing code
+    sandbox = createdSandbox as any as Sandbox;
     emitStepEvent(baseCreateSandboxAction, "success");
   } catch (e) {
     logger.error("Failed to create sandbox environment", { e });

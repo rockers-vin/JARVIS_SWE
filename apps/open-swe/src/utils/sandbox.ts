@@ -1,4 +1,4 @@
-import { Daytona, Sandbox, SandboxState } from "@daytonaio/sdk";
+import { Daytona, Sandbox } from "@daytonaio/sdk";
 import { createLogger, LogLevel } from "./logger.js";
 import { GraphConfig, TargetRepository } from "@open-swe/shared/open-swe/types";
 import { DEFAULT_SANDBOX_CREATE_PARAMS } from "../constants.js";
@@ -6,20 +6,41 @@ import { getGitHubTokensFromConfig } from "./github-tokens.js";
 import { cloneRepo } from "./github/git.js";
 import { FAILED_TO_GENERATE_TREE_MESSAGE, getCodebaseTree } from "./tree.js";
 import { isLocalMode } from "@open-swe/shared/open-swe/local-mode";
+import { createSandboxClient, ISandboxClient, SandboxFactory } from "./local-sandbox/index.js";
 
 const logger = createLogger(LogLevel.INFO, "Sandbox");
 
 // Singleton instance of Daytona
 let daytonaInstance: Daytona | null = null;
+// Singleton instance of sandbox client
+let sandboxClientInstance: ISandboxClient | null = null;
 
 /**
- * Returns a shared Daytona instance
- */
+ * Returns a shared Daytona instance (for backward compatibility)
+*/ 
 export function daytonaClient(): Daytona {
   if (!daytonaInstance) {
     daytonaInstance = new Daytona();
   }
   return daytonaInstance;
+}
+
+
+/**
+ * Returns a shared sandbox client instance (new abstracted interface)
+ */
+export function sandboxClient(): ISandboxClient {
+  if (!sandboxClientInstance) {
+    sandboxClientInstance = createSandboxClient();
+  }
+  return sandboxClientInstance;
+}
+
+/**
+ * Get current sandbox provider type
+ */
+export function getSandboxProvider(): string {
+  return SandboxFactory.getInstance().getProvider();
 }
 
 /**
@@ -31,16 +52,9 @@ export function daytonaClient(): Daytona {
  * @returns The sandbox session ID.
  */
 export async function stopSandbox(sandboxSessionId: string): Promise<string> {
-  const sandbox = await daytonaClient().get(sandboxSessionId);
-  if (
-    sandbox.state === SandboxState.STOPPED ||
-    sandbox.state === SandboxState.ARCHIVED
-  ) {
-    return sandboxSessionId;
-  } else if (sandbox.state === "started") {
-    await daytonaClient().stop(sandbox);
-  }
-
+  // Use the configured sandbox provider
+  const sandbox = await sandboxClient().get(sandboxSessionId);
+  await sandboxClient().stop(sandbox);
   return sandbox.id;
 }
 
@@ -53,8 +67,9 @@ export async function deleteSandbox(
   sandboxSessionId: string,
 ): Promise<boolean> {
   try {
-    const sandbox = await daytonaClient().get(sandboxSessionId);
-    await daytonaClient().delete(sandbox);
+    // Use the configured sandbox provider
+    const sandbox = await sandboxClient().get(sandboxSessionId);
+    await sandboxClient().delete(sandbox);
     return true;
   } catch (error) {
     logger.error("Failed to delete sandbox", {
@@ -67,9 +82,12 @@ export async function deleteSandbox(
 
 async function createSandbox(attempt: number): Promise<Sandbox | null> {
   try {
-    return await daytonaClient().create(DEFAULT_SANDBOX_CREATE_PARAMS, {
+    // Use the configured sandbox provider
+    const sandbox = await sandboxClient().create(DEFAULT_SANDBOX_CREATE_PARAMS, {
       timeout: 100, // 100s timeout on creation.
     });
+    // Cast to Sandbox type for compatibility
+    return sandbox as any as Sandbox;
   } catch (e) {
     logger.error("Failed to create sandbox", {
       attempt,
@@ -109,43 +127,50 @@ export async function getSandboxWithErrorHandling(
       dependenciesInstalled: null,
     };
   }
-  try {
-    if (!sandboxSessionId) {
-      throw new Error("No sandbox ID provided.");
+  if (sandboxSessionId) {
+    // Case 1: Sandbox ID provided - only look for existing Docker sandbox, never create new
+    try {
+      logger.info("Getting existing sandbox by ID", { sandboxSessionId });
+      // Try to get existing sandbox using Docker provider only
+      const sandbox = await sandboxClient().get(sandboxSessionId) as any as Sandbox;
+
+      // Check sandbox state
+      const state = sandbox.state;
+
+      if (state === "started") {
+        return {
+          sandbox,
+          codebaseTree: null,
+          dependenciesInstalled: null,
+        };
+      }
+
+      if (state === "stopped" || state === "archived") {
+        await sandbox.start();
+        return {
+          sandbox,
+          codebaseTree: null,
+          dependenciesInstalled: null,
+        };
+      }
+
+      // For any other state, throw error - don't create new sandbox
+      throw new Error(`Sandbox in unrecoverable state: ${state}`);
+    } catch (error) {
+      // When a sandbox ID is provided, we should NEVER create a new sandbox
+      // as this would cause all file additions and changes to be lost
+      logger.error("Failed to find existing sandbox - will not create new one to prevent data loss", {
+        sandboxSessionId,
+        error,
+      });
+      
+      // Throw a clear error indicating the sandbox could not be found
+      throw new Error(`Cannot find existing sandbox with ID ${sandboxSessionId}. Creating a new sandbox would cause data loss. Please ensure the sandbox exists and is accessible.`);
     }
-
-    logger.info("Getting sandbox.");
-    // Try to get existing sandbox
-    const sandbox = await daytonaClient().get(sandboxSessionId);
-
-    // Check sandbox state
-    const state = sandbox.state;
-
-    if (state === "started") {
-      return {
-        sandbox,
-        codebaseTree: null,
-        dependenciesInstalled: null,
-      };
-    }
-
-    if (state === "stopped" || state === "archived") {
-      await sandbox.start();
-      return {
-        sandbox,
-        codebaseTree: null,
-        dependenciesInstalled: null,
-      };
-    }
-
-    // For any other state, recreate sandbox
-    throw new Error(`Sandbox in unrecoverable state: ${state}`);
-  } catch (error) {
-    // Recreate sandbox if any step fails
-    logger.info("Recreating sandbox due to error or unrecoverable state", {
-      error,
-    });
-
+  } else {
+    // Case 2: No sandbox ID provided - create new Docker sandbox with full setup
+    logger.info("Creating new sandbox with repository setup");
+    
     let sandbox: Sandbox | null = null;
     let numSandboxCreateAttempts = 0;
     while (!sandbox && numSandboxCreateAttempts < 3) {

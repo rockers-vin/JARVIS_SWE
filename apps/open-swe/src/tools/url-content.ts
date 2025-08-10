@@ -1,7 +1,7 @@
 import { tool } from "@langchain/core/tools";
 import { createLogger, LogLevel } from "../utils/logger.js";
 import { createGetURLContentToolFields } from "@open-swe/shared/open-swe/tools";
-import { FireCrawlLoader } from "@langchain/community/document_loaders/web/firecrawl";
+import { OpenSourceWebLoader } from "../utils/web-scraper.js";
 import { GraphState } from "@open-swe/shared/open-swe/types";
 import { parseUrl } from "../utils/url-parser.js";
 
@@ -30,19 +30,13 @@ export function createGetURLContentTool(
         let documentContent = state.documentCache[parsedUrl];
 
         if (!documentContent) {
-          logger.info("Document not cached, fetching via FireCrawl", {
+          logger.info("Document not cached, fetching via open source web scraper", {
             url: parsedUrl,
           });
-          const loader = new FireCrawlLoader({
-            url: parsedUrl,
-            mode: "scrape",
-            params: {
-              formats: ["markdown"],
-            },
-          });
+          const loader = new OpenSourceWebLoader(parsedUrl);
 
           const docs = await loader.load();
-          documentContent = docs.map((doc) => doc.pageContent).join("\n\n");
+          documentContent = docs.map((doc: any) => doc.pageContent).join("\n\n");
 
           if (state.documentCache) {
             const stateUpdates = {

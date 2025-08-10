@@ -1,7 +1,7 @@
 import { getCurrentTaskInput } from "@langchain/langgraph";
 import { GraphState } from "@open-swe/shared/open-swe/types";
 import { createLogger, LogLevel } from "../../utils/logger.js";
-import { daytonaClient } from "../../utils/sandbox.js";
+import { sandboxClient } from "../../utils/sandbox.js";
 import { Sandbox } from "@daytonaio/sdk";
 
 const logger = createLogger(LogLevel.INFO, "GetSandboxSessionOrThrow");
@@ -23,6 +23,7 @@ export async function getSandboxSessionOrThrow(
     throw new Error("FAILED TO RUN COMMAND: No sandbox session ID provided");
   }
 
-  const sandbox = await daytonaClient().get(sandboxSessionId);
+  // Use the configured sandbox provider
+  const sandbox = await sandboxClient().get(sandboxSessionId) as any as Sandbox;
   return sandbox;
 }

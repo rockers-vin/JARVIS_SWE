@@ -1,7 +1,7 @@
 import { tool } from "@langchain/core/tools";
 import { createLogger, LogLevel } from "../../utils/logger.js";
 import { createSearchDocumentForToolFields } from "@open-swe/shared/open-swe/tools";
-import { FireCrawlLoader } from "@langchain/community/document_loaders/web/firecrawl";
+import { OpenSourceWebLoader } from "../../utils/web-scraper.js";
 import { loadModel } from "../../utils/llms/index.js";
 import { LLMTask } from "@open-swe/shared/open-swe/llm-task";
 import { GraphConfig, GraphState } from "@open-swe/shared/open-swe/types";
@@ -40,19 +40,13 @@ export function createSearchDocumentForTool(
         let documentContent = state.documentCache[parsedUrl];
 
         if (!documentContent) {
-          logger.info("Document not cached, fetching via FireCrawl", {
+          logger.info("Document not cached, fetching via open source web scraper", {
             url: parsedUrl,
           });
-          const loader = new FireCrawlLoader({
-            url: parsedUrl,
-            mode: "scrape",
-            params: {
-              formats: ["markdown"],
-            },
-          });
+          const loader = new OpenSourceWebLoader(parsedUrl);
 
           const docs = await loader.load();
-          documentContent = docs.map((doc) => doc.pageContent).join("\n\n");
+          documentContent = docs.map((doc: any) => doc.pageContent).join("\n\n");
 
           if (state.documentCache) {
             const stateUpdates = {
